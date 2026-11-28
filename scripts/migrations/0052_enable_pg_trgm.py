@@ -9,7 +9,7 @@ class Migration(migrations.Migration):
     """
 
     dependencies = [
-        ("scripts", "0050_remove_script_script_name_idx_and_more"),
+        ("scripts", "0051_script_engagement_events"),
     ]
 
     operations = [
