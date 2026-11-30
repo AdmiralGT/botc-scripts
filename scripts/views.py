@@ -168,11 +168,8 @@ class PopularityView(ActiveFilterStyleMixin, SingleTableMixin, FilterView):
         period_index = popularity.normalize_period_index(self.request.GET.get("period_index"))
         period_days = popularity.POPULARITY_PERIODS[period_index]
         cutoff = timezone.now() - timedelta(days=period_days)
-        events_by_script = (
-            models.ScriptEngagementEvent.objects.filter(
-                script_id=OuterRef("script_id"),
-                created_at__gte=cutoff,
-            )
+        recent_events = (
+            models.ScriptEngagementEvent.objects.filter(created_at__gte=cutoff)
             .order_by()
             .values("script_id")
             .annotate(
@@ -198,10 +195,15 @@ class PopularityView(ActiveFilterStyleMixin, SingleTableMixin, FilterView):
                 favourite_change=F("favourites_added") - F("favourites_removed"),
             )
         )
+        # One grouped pass over the period's events picks the scripts with a positive change, so the
+        # per-script subqueries below only run for those rows and the paginator's COUNT skips them.
+        popular_script_ids = recent_events.filter(Q(vote_change__gt=0) | Q(favourite_change__gt=0)).values("script_id")
+        events_by_script = recent_events.filter(script_id=OuterRef("script_id"))
         return (
             models.ScriptVersion.plain_objects.filter(
                 latest=True,
                 homebrewiness=models.Homebrewiness.CLOCKTOWER,
+                script_id__in=Subquery(popular_script_ids),
             )
             .select_related("script")
             .prefetch_related(Prefetch("tags", queryset=models.ScriptTag.objects.order_by("order")))
@@ -217,7 +219,6 @@ class PopularityView(ActiveFilterStyleMixin, SingleTableMixin, FilterView):
                     output_field=IntegerField(),
                 ),
             )
-            .filter(Q(score__gt=0) | Q(num_favs__gt=0))
         )
 
     def get_table_class(self):
