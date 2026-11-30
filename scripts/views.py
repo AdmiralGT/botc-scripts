@@ -1003,7 +1003,7 @@ def script_popularity(request, pk: int) -> JsonResponse:
     )
     today = timezone.localdate()
     tracking_start = timezone.localtime(script.popularity_tracking_started_at).date()
-    start_date = max(today - timedelta(days=89), tracking_start)
+    start_date = max(today - timedelta(days=popularity.POPULARITY_HISTORY_DAYS - 1), tracking_start)
     current_timezone = timezone.get_current_timezone()
     start_datetime = datetime.combine(start_date, time.min, tzinfo=current_timezone)
     end_datetime = datetime.combine(today + timedelta(days=1), time.min, tzinfo=current_timezone)
