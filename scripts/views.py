@@ -959,7 +959,7 @@ def update_user_related_script(model, user: User, script: models.Script) -> None
     if user.is_authenticated:
         # Lock the script row so concurrent toggles (a double-click, two tabs) run one after the other.
         # Without it both can see the same state and then create a duplicate or delete the row twice.
-        models.Script.objects.select_for_update().only("pk").get(pk=script.pk)
+        models.Script.objects.select_for_update(no_key=True).only("pk").get(pk=script.pk)
         if model.objects.filter(user=user, parent=script).exists():
             object = model.objects.get(user=user, parent=script)
             object.delete()
