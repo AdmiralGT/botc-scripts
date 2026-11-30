@@ -992,13 +992,13 @@ def get_similar_scripts(request, pk: int, version: str) -> JsonResponse:
     return JsonResponse(similar)
 
 
-@transaction.atomic
 @require_GET
 def script_popularity(request, pk: int) -> JsonResponse:
+    # A plain read: no row lock, so anonymous chart views never block likes. A like
+    # committing between the two reads can shift the older points by one until the
+    # next view; today's point always matches the stored counts.
     script = get_object_or_404(
-        models.Script.objects.select_for_update(no_key=True).only(
-            "pk", "num_votes", "num_favourites", "popularity_tracking_started_at"
-        ),
+        models.Script.objects.only("pk", "num_votes", "num_favourites", "popularity_tracking_started_at"),
         pk=pk,
     )
     today = timezone.localdate()
