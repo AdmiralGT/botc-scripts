@@ -777,7 +777,9 @@ class StatisticsView(ActiveFilterStyleMixin, generic.ListView, FilterView):
     SCRIPT_COUNT_HISTORY_START = date(2023, 4, 21)
 
     def get_script_count_history(self) -> tuple[list[str], list[int]]:
-        today = timezone.localdate()
+        return cache.get_script_count_history(timezone.localdate(), self.compute_script_count_history)
+
+    def compute_script_count_history(self, today: date) -> tuple[list[str], list[int]]:
         eligible_script_ids = models.ScriptVersion.plain_objects.filter(
             latest=True,
             homebrewiness=models.Homebrewiness.CLOCKTOWER,
