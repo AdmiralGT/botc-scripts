@@ -1,3 +1,6 @@
+from collections.abc import Callable
+from datetime import date
+
 import requests
 from django.core.cache import cache
 
@@ -7,6 +10,7 @@ CACHE_TIMEOUT = 60 * 60 * 1  # 1 hour
 CLOCKTOWER_CHARACTERS_CACHE_KEY = "clocktower_characters"
 HOMEBREW_CHARACTERS_CACHE_KEY = "homebrew_characters"
 OFFICIAL_ROLES_CACHE_KEY = "official_roles"
+SCRIPT_COUNT_HISTORY_CACHE_KEY = "script_count_history"
 
 
 def get_clocktower_characters(force=False) -> dict[str, models.ClocktowerCharacter]:
@@ -41,3 +45,16 @@ def get_official_roles() -> list[dict] | None:
     roles = response.json()
     cache.set(OFFICIAL_ROLES_CACHE_KEY, roles, timeout=CACHE_TIMEOUT)
     return roles
+
+
+def get_script_count_history(
+    today: date, compute: Callable[[date], tuple[list[str], list[int]]]
+) -> tuple[list[str], list[int]]:
+    # Keyed by day so the chart always ends today. Not invalidated on upload: the cache is
+    # per gunicorn worker, so a new script can take up to CACHE_TIMEOUT to appear.
+    cache_key = f"{SCRIPT_COUNT_HISTORY_CACHE_KEY}:{today.isoformat()}"
+    history = cache.get(cache_key)
+    if history is None:
+        history = compute(today)
+        cache.set(cache_key, history, timeout=CACHE_TIMEOUT)
+    return history
