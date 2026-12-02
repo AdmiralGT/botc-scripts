@@ -175,3 +175,4 @@ Maintenance commands in `scripts/management/commands/`, run with `uv run python 
 | `update_homebrewiness` | Recalculates whether each script version is official, hybrid or homebrew, and syncs the Hybrid and Homebrew tags. The tags are looked up by hard-coded IDs (49 and 50) in the command, so update those if your database differs. |
 | `fix_latest_flags` | Ensures only the highest version of each script has `latest=True`. |
 | `delete_orphaned_scripts` | Lists and deletes scripts that have no versions. This deletes data without asking for confirmation. |
+| `prune_engagement_events` | Deletes like and favourite engagement events older than the longest popularity window (90 days), in batches. Nothing runs it automatically, so schedule it (for example daily) to stop the table growing without bound. Use `--dry-run` to only report how many would be deleted. |
