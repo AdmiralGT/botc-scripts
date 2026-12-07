@@ -194,6 +194,12 @@ class CollectionClocktowerTable(UserClocktowerTable):
 
 
 class CollectionTable(tables.Table):
+    is_public = tables.TemplateColumn(
+        template_name="collection_public.html",
+        verbose_name="Public",
+        orderable=False,
+        attrs=table_class,
+    )
     name = tables.Column(
         empty_values=(),
         linkify=(
