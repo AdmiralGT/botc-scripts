@@ -56,7 +56,7 @@ urlpatterns = [
         views.AddScriptToCollectionView.as_view(),
         name="add_to_collection",
     ),
-    path("collection/<int:pk>/edit", views.CollectionEditView.as_view()),
+    path("collection/<int:pk>/edit", views.CollectionEditView.as_view(), name="edit_collection"),
     path(
         "collection/<int:pk>/delete",
         views.CollectionDeleteView.as_view(),

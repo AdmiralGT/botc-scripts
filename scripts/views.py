@@ -1163,7 +1163,12 @@ class CollectionScriptListView(SingleTableView):
 
     def get_collection(self):
         if not hasattr(self, "_collection"):
-            self._collection = models.Collection.objects.get(pk=self.kwargs["pk"])
+            queryset = models.Collection.objects.all()
+            if self.request.user.is_authenticated:
+                queryset = queryset.filter(Q(is_public=True) | Q(owner=self.request.user))
+            else:
+                queryset = queryset.filter(is_public=True)
+            self._collection = get_object_or_404(queryset, pk=self.kwargs["pk"])
         return self._collection
 
     def get_context_data(self, **kwargs):
@@ -1191,6 +1196,12 @@ class CollectionListView(ActiveFilterStyleMixin, SingleTableMixin, FilterView):
     ordering = ["pk"]
     table_class = tables.CollectionTable
     filterset_class = filters.CollectionFilter
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.request.user.is_authenticated:
+            return queryset.filter(Q(is_public=True) | Q(owner=self.request.user))
+        return queryset.filter(is_public=True)
 
 
 class CollectionCreateView(LoginRequiredMixin, generic.edit.CreateView):
@@ -1235,13 +1246,14 @@ class CollectionDeleteView(LoginRequiredMixin, generic.edit.BaseDeleteView):
 
     model = models.Collection
 
+    def get_object(self, queryset=None):
+        return get_object_or_404(models.Collection.objects.filter(owner=self.request.user), pk=self.kwargs["pk"])
+
     def get_success_url(self) -> str:
         return "/"
 
     def form_valid(self, form):
         self.object = self.get_object()
-        if self.object.owner != self.request.user:
-            raise Http404("Cannot delete a collection you don't own.")
         success_url = self.get_success_url()
         self.object.delete()
         return HttpResponseRedirect(success_url)

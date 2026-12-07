@@ -136,7 +136,7 @@ class ScriptForm(forms.Form):
 class CollectionForm(forms.ModelForm):
     class Meta:
         model = models.Collection
-        fields = ["name", "description", "notes"]
+        fields = ["name", "description", "notes", "is_public"]
         widgets = {
             "notes": forms.Textarea(
                 attrs={
@@ -145,6 +145,10 @@ class CollectionForm(forms.ModelForm):
                 }
             ),
         }
+        help_texts = {
+            "is_public": "Public collections are visible to everyone. Private collections are only visible to you."
+        }
+        labels = {"is_public": "Public collection"}
 
 
 class AdvancedSearchForm(forms.Form):
