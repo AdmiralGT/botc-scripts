@@ -444,6 +444,7 @@ class Collection(models.Model):
     name = models.CharField(max_length=100)
     description = models.TextField(null=True, blank=True, max_length=255)
     notes = models.TextField(null=True, blank=True)
+    is_public = models.BooleanField(default=True)
 
     objects = CollectionManager()
 
