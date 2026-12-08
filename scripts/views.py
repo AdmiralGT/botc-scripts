@@ -1197,6 +1197,12 @@ class CollectionListView(ActiveFilterStyleMixin, SingleTableMixin, FilterView):
     table_class = tables.CollectionTable
     filterset_class = filters.CollectionFilter
 
+    def get_table(self, **kwargs):
+        table = super().get_table(**kwargs)
+        if not (self.request.user.is_authenticated and self.request.GET.get("is_owner") == "on"):
+            table.columns.hide("is_public")
+        return table
+
     def get_queryset(self):
         queryset = super().get_queryset()
         if self.request.user.is_authenticated:
