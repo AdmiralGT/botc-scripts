@@ -70,7 +70,7 @@
 
 {% if request.user == collection.owner %}
 <div class="d-flex flex-wrap mt-3" style="gap: 0.5rem;">
-    <a class="btn btn-primary" href="/collection/{{ collection.pk }}/edit">Edit collection</a>
+    <a class="btn btn-primary" href="{% url 'edit_collection' collection.pk %}">Edit collection</a>
     <button type="button" class="btn btn-outline-danger" data-toggle="modal" data-target="#deletionModal">
         Delete collection
     </button>

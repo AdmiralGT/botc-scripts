@@ -168,11 +168,8 @@ class PopularityView(ActiveFilterStyleMixin, SingleTableMixin, FilterView):
         period_index = popularity.normalize_period_index(self.request.GET.get("period_index"))
         period_days = popularity.POPULARITY_PERIODS[period_index]
         cutoff = timezone.now() - timedelta(days=period_days)
-        events_by_script = (
-            models.ScriptEngagementEvent.objects.filter(
-                script_id=OuterRef("script_id"),
-                created_at__gte=cutoff,
-            )
+        recent_events = (
+            models.ScriptEngagementEvent.objects.filter(created_at__gte=cutoff)
             .order_by()
             .values("script_id")
             .annotate(
@@ -198,10 +195,15 @@ class PopularityView(ActiveFilterStyleMixin, SingleTableMixin, FilterView):
                 favourite_change=F("favourites_added") - F("favourites_removed"),
             )
         )
+        # One grouped pass over the period's events picks the scripts with a positive change, so the
+        # per-script subqueries below only run for those rows and the paginator's COUNT skips them.
+        popular_script_ids = recent_events.filter(Q(vote_change__gt=0) | Q(favourite_change__gt=0)).values("script_id")
+        events_by_script = recent_events.filter(script_id=OuterRef("script_id"))
         return (
             models.ScriptVersion.plain_objects.filter(
                 latest=True,
                 homebrewiness=models.Homebrewiness.CLOCKTOWER,
+                script_id__in=Subquery(popular_script_ids),
             )
             .select_related("script")
             .prefetch_related(Prefetch("tags", queryset=models.ScriptTag.objects.order_by("order")))
@@ -217,7 +219,6 @@ class PopularityView(ActiveFilterStyleMixin, SingleTableMixin, FilterView):
                     output_field=IntegerField(),
                 ),
             )
-            .filter(Q(score__gt=0) | Q(num_favs__gt=0))
         )
 
     def get_table_class(self):
@@ -777,7 +778,9 @@ class StatisticsView(ActiveFilterStyleMixin, generic.ListView, FilterView):
     SCRIPT_COUNT_HISTORY_START = date(2023, 4, 21)
 
     def get_script_count_history(self) -> tuple[list[str], list[int]]:
-        today = timezone.localdate()
+        return cache.get_script_count_history(timezone.localdate(), self.compute_script_count_history)
+
+    def compute_script_count_history(self, today: date) -> tuple[list[str], list[int]]:
         eligible_script_ids = models.ScriptVersion.plain_objects.filter(
             latest=True,
             homebrewiness=models.Homebrewiness.CLOCKTOWER,
@@ -957,6 +960,9 @@ def get_script(request, pk: int) -> models.Script:
 @transaction.atomic
 def update_user_related_script(model, user: User, script: models.Script) -> None:
     if user.is_authenticated:
+        # Lock the script row so concurrent toggles (a double-click, two tabs) run one after the other.
+        # Without it both can see the same state and then create a duplicate or delete the row twice.
+        models.Script.objects.select_for_update(no_key=True).only("pk").get(pk=script.pk)
         if model.objects.filter(user=user, parent=script).exists():
             object = model.objects.get(user=user, parent=script)
             object.delete()
@@ -992,13 +998,13 @@ def get_similar_scripts(request, pk: int, version: str) -> JsonResponse:
     return JsonResponse(similar)
 
 
-@transaction.atomic
 @require_GET
 def script_popularity(request, pk: int) -> JsonResponse:
+    # A plain read: no row lock, so chart views never block votes or favourites. Changes
+    # committing between the two reads can shift the older points by that many until the
+    # next view; today's point always matches the counts as read.
     script = get_object_or_404(
-        models.Script.objects.select_for_update(no_key=True).only(
-            "pk", "num_votes", "num_favourites", "popularity_tracking_started_at"
-        ),
+        models.Script.objects.only("pk", "num_votes", "num_favourites", "popularity_tracking_started_at"),
         pk=pk,
     )
     today = timezone.localdate()
@@ -1157,7 +1163,12 @@ class CollectionScriptListView(SingleTableView):
 
     def get_collection(self):
         if not hasattr(self, "_collection"):
-            self._collection = models.Collection.objects.get(pk=self.kwargs["pk"])
+            queryset = models.Collection.objects.all()
+            if self.request.user.is_authenticated:
+                queryset = queryset.filter(Q(is_public=True) | Q(owner=self.request.user))
+            else:
+                queryset = queryset.filter(is_public=True)
+            self._collection = get_object_or_404(queryset, pk=self.kwargs["pk"])
         return self._collection
 
     def get_context_data(self, **kwargs):
@@ -1185,6 +1196,18 @@ class CollectionListView(ActiveFilterStyleMixin, SingleTableMixin, FilterView):
     ordering = ["pk"]
     table_class = tables.CollectionTable
     filterset_class = filters.CollectionFilter
+
+    def get_table(self, **kwargs):
+        table = super().get_table(**kwargs)
+        if not (self.request.user.is_authenticated and self.request.GET.get("is_owner") == "on"):
+            table.columns.hide("is_public")
+        return table
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.request.user.is_authenticated:
+            return queryset.filter(Q(is_public=True) | Q(owner=self.request.user))
+        return queryset.filter(is_public=True)
 
 
 class CollectionCreateView(LoginRequiredMixin, generic.edit.CreateView):
@@ -1229,13 +1252,14 @@ class CollectionDeleteView(LoginRequiredMixin, generic.edit.BaseDeleteView):
 
     model = models.Collection
 
+    def get_object(self, queryset=None):
+        return get_object_or_404(models.Collection.objects.filter(owner=self.request.user), pk=self.kwargs["pk"])
+
     def get_success_url(self) -> str:
         return "/"
 
     def form_valid(self, form):
         self.object = self.get_object()
-        if self.object.owner != self.request.user:
-            raise Http404("Cannot delete a collection you don't own.")
         success_url = self.get_success_url()
         self.object.delete()
         return HttpResponseRedirect(success_url)
