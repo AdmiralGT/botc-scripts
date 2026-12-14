@@ -9,7 +9,7 @@ class Migration(migrations.Migration):
     """
 
     dependencies = [
-        ("scripts", "0051_script_engagement_events"),
+        ("scripts", "0052_collection_is_public"),
     ]
 
     operations = [
