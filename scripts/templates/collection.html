@@ -66,8 +66,11 @@
 {% include "table.html" %}
 
 {% if request.user == collection.owner %}
-<div class="row">
-    <button type="button" class="btn btn-danger" data-toggle="modal" data-target="#deletionModal">
+<div class="row align-items-center">
+    <a class="btn btn-primary d-inline-flex align-items-center justify-content-center mr-1" style="width: 10rem;" href="{% url 'edit_collection' collection.pk %}">
+        Edit Collection
+    </a>
+    <button type="button" class="btn btn-danger d-inline-flex align-items-center justify-content-center" style="width: 10rem;" data-toggle="modal" data-target="#deletionModal">
         Delete Collection
     </button>
 </div>
