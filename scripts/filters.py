@@ -216,6 +216,18 @@ class PopularityScriptVersionFilter(ScriptVersionFilter):
         ]
 
 
+class UserScriptVersionFilter(ScriptVersionFilter):
+    """
+    Filter for My Scripts and Favourites, where hybrid and homebrew scripts are shown by default. Marking them as
+    initially ticked keeps those default boxes from being styled as active filters.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name in ("include_hybrid", "include_homebrew"):
+            self.filters[name].field.initial = True
+
+
 class FavouriteScriptVersionFilter(ScriptVersionFilter):
     favourites = django_filters.filters.BooleanFilter(
         method="display_favourites", widget=forms.CheckboxInput, label="Favourites"

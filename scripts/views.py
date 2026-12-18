@@ -247,7 +247,7 @@ class UserScriptsListView(
     ordering = ["-pk"]
 
     def get_filterset_class(self):
-        return filters.ScriptVersionFilter
+        return filters.UserScriptVersionFilter
 
     def get_queryset(self):
         queryset = super().get_queryset()
