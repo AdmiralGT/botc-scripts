@@ -6,19 +6,24 @@
 {% load botc_script_tags %}
 {% load bootstrap_icons %}
 
+{{ content|json_script:"all-roles-json" }}
 <script>
-    function htmlDecode(input) {
-        var doc = new DOMParser().parseFromString(input, "text/html");
-        return doc.documentElement.textContent;
-    }
     function CopyLink(button) {
         var label = button.textContent;
-        navigator.clipboard.writeText(htmlDecode('{{ content }}')).then(
-            function () { button.textContent = 'Copied!'; },
-            function () { button.textContent = 'Copy failed'; }
-        ).finally(function () {
+        function showResult(text) {
+            button.textContent = text;
             setTimeout(function () { button.textContent = label; }, 2000);
-        });
+        }
+        // navigator.clipboard is undefined on non-secure (non-HTTPS) origins.
+        if (!navigator.clipboard) {
+            showResult('Copy failed');
+            return;
+        }
+        var json = JSON.stringify(JSON.parse(document.getElementById('all-roles-json').textContent));
+        navigator.clipboard.writeText(json).then(
+            function () { showResult('Copied!'); },
+            function () { showResult('Copy failed'); }
+        );
     }
 </script>
 
@@ -93,11 +98,8 @@
     {% for role in content %}
         {% if role.id != "_meta" %}
             {% character_type_change content forloop.counter0 as newline %}
-            {% if newline %}
-                <br>
-            {% endif %}
             {% character_colourisation role.id as character_colour %}
-            <li><span {{ character_colour }}>{% convert_id_to_friendly_text role.id %}</span></li>
+            <li{% if newline %} class="mt-4"{% endif %}><span {{ character_colour }}>{% convert_id_to_friendly_text role.id %}</span></li>
         {% endif %}
     {% endfor %}
 </ul>
