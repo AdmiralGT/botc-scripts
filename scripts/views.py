@@ -260,8 +260,11 @@ class UserScriptsListView(
 
     def get_filterset_kwargs(self, filterset_class):
         kwargs = super().get_filterset_kwargs(filterset_class)
-        if kwargs["data"] is None:
-            kwargs["data"] = {"latest": True}
+        data = kwargs["data"]
+        # Without a submitted filter (a plain visit or a sort or page link), show all of the user's scripts,
+        # hybrid and homebrew included, so the list isn't mistaken for empty.
+        if data is None or not any(name in data for name in filterset_class.base_filters):
+            kwargs["data"] = {"latest": True, "include_hybrid": True, "include_homebrew": True}
         return kwargs
 
 
