@@ -15,7 +15,7 @@
         {% bootstrap_button 'Filter' extra_classes="btn-sm mr-1" %}
         {% bootstrap_button 'Clear' button_class='btn-outline-secondary' extra_classes="btn-sm" href="/collections" %}
     </form>
-    <a class="btn btn-primary btn-sm ml-auto" href="/collection/new">New collection</a>
+    <a class="btn btn-primary btn-sm ml-auto" href="{% url 'create_collection' %}">New collection</a>
     {% endif %}
 </div>
 

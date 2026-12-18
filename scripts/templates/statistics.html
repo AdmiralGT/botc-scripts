@@ -17,7 +17,7 @@
             <p class="h5 font-weight-normal mb-0">Scripts in database: <strong>{{ total }}</strong></p>
         </div>
         {% if stats_character %}
-            <p class="mb-0"><a href="/statistics">&larr; Back to overall statistics</a></p>
+            <p class="mb-0"><a href="{% url 'statistics' %}">&larr; Back to overall statistics</a></p>
         {% endif %}
     </div>
     <div>
