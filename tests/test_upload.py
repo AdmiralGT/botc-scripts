@@ -80,4 +80,5 @@ def test_invalid_json_is_rejected(client):
     )
 
     assert response.status_code == 200
+    assert any("Invalid JSON content" in error for error in response.context["form"].non_field_errors())
     assert not models.Script.objects.exists()
