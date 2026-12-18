@@ -3,6 +3,7 @@ Business logic shared by the HTML views, the REST API and the management command
 """
 
 from collections import Counter
+from collections.abc import Iterable
 
 import requests
 from django.core.cache import cache as default_cache
@@ -12,15 +13,15 @@ from versionfield import Version
 from scripts import cache, models
 from scripts.script_json import META_ID
 
-SCRIPT_TOOL_ROLES_URL = "https://script.bloodontheclocktower.com/data/roles.json"
 SAO_ORDER_URL = "https://botc-tools.vercel.app/sao-sorter/order.json"
 EXTERNAL_REQUEST_TIMEOUT = 2  # seconds
 DEFAULT_SAO_ORDER = "7"
 
-OFFICIAL_ROLE_IDS_CACHE_KEY = "official_role_ids"
 SAO_ORDER_CACHE_KEY = "sao_order"
 EXTERNAL_DATA_CACHE_TIMEOUT = 60 * 60
 EXTERNAL_FAILURE_CACHE_TIMEOUT = 60 * 5  # Don't hammer an external site that is down
+
+HOMEBREW_CHARACTER_NAME_MAX_LENGTH = 30
 
 COUNT_FIELD_BY_TYPE = {
     models.CharacterType.TOWNSFOLK: "num_townsfolk",
@@ -49,37 +50,14 @@ HOMEBREWINESS_TAG_NAMES = {
     models.Homebrewiness.HOMEBREW: "Homebrew Script",
 }
 
+# Passed as ``official_roles`` to mean "fetch them now". None means the fetch was attempted and failed.
+FETCH_OFFICIAL_ROLES = object()
+
 
 def get_character_type_from_team(team: str | None) -> models.CharacterType:
     if not isinstance(team, str):
         return models.CharacterType.UNKNOWN
     return CHARACTER_TYPE_BY_TEAM.get(team, models.CharacterType.UNKNOWN)
-
-
-def _fetch_json(url: str):
-    """
-    The decoded JSON at ``url``, or None if it couldn't be fetched.
-    """
-    try:
-        response = requests.get(url, timeout=EXTERNAL_REQUEST_TIMEOUT)
-        response.raise_for_status()
-        return response.json()
-    except (requests.RequestException, ValueError):
-        return None
-
-
-def get_official_role_ids() -> set[str]:
-    """
-    The IDs of the roles the official script tool knows about. This can include characters that have just
-    been released and haven't been added to our database yet.
-    """
-    role_ids = default_cache.get(OFFICIAL_ROLE_IDS_CACHE_KEY)
-    if role_ids is None:
-        roles = _fetch_json(SCRIPT_TOOL_ROLES_URL)
-        role_ids = {role["id"] for role in roles if isinstance(role, dict) and "id" in role} if roles else set()
-        timeout = EXTERNAL_DATA_CACHE_TIMEOUT if role_ids else EXTERNAL_FAILURE_CACHE_TIMEOUT
-        default_cache.set(OFFICIAL_ROLE_IDS_CACHE_KEY, role_ids, timeout=timeout)
-    return role_ids
 
 
 def get_sao_ordering() -> dict[str, str]:
@@ -88,7 +66,12 @@ def get_sao_ordering() -> dict[str, str]:
     """
     ordering = default_cache.get(SAO_ORDER_CACHE_KEY)
     if ordering is None:
-        fetched = _fetch_json(SAO_ORDER_URL)
+        try:
+            response = requests.get(SAO_ORDER_URL, timeout=EXTERNAL_REQUEST_TIMEOUT)
+            response.raise_for_status()
+            fetched = response.json()
+        except (requests.RequestException, ValueError):
+            fetched = None
         ordering = fetched if isinstance(fetched, dict) else {}
         timeout = EXTERNAL_DATA_CACHE_TIMEOUT if ordering else EXTERNAL_FAILURE_CACHE_TIMEOUT
         default_cache.set(SAO_ORDER_CACHE_KEY, ordering, timeout=timeout)
@@ -177,75 +160,120 @@ def calculate_edition(script_content: list) -> int:
     return edition
 
 
-def _homebrew_character_fields(item: dict, script: models.Script) -> dict:
+def _join_list(value) -> str:
+    """
+    Join a list of strings from script JSON with commas. The field may be missing or null.
+    """
+    return ",".join(value or [])
+
+
+def _homebrew_character_fields(item: dict, character_id: str) -> dict:
     image_url = item.get("image")
     if isinstance(image_url, list):
         image_url = ",".join(image_url)
 
     return {
-        "script": script,
-        "character_name": item.get("name"),
+        "character_name": (item.get("name") or character_id)[:HOMEBREW_CHARACTER_NAME_MAX_LENGTH],
         "image_url": image_url,
         "character_type": get_character_type_from_team(item.get("team")).value,
-        "ability": item.get("ability"),
+        "ability": item.get("ability") or "",
         "first_night_position": item.get("firstNight"),
         "other_night_position": item.get("otherNight"),
         "first_night_reminder": item.get("firstNightReminder"),
         "other_night_reminder": item.get("otherNightReminder"),
-        "global_reminders": ",".join(item.get("remindersGlobal", [])),
-        "reminders": ",".join(item.get("reminders", [])),
+        "global_reminders": _join_list(item.get("remindersGlobal")),
+        "reminders": _join_list(item.get("reminders")),
         "modifies_setup": item.get("setup", False),
     }
 
 
 def create_characters_and_determine_homebrew_status(
-    script_content: list[dict], script: models.Script
+    script_content: list[dict],
+    script: models.Script,
+    *,
+    clocktower_character_types: dict[str, str] | None = None,
+    homebrew_character_updates: dict[str, models.HomebrewCharacter] | None = None,
+    official_roles=FETCH_OFFICIAL_ROLES,
 ) -> models.Homebrewiness:
     """
     Save any homebrew characters in the script, and work out whether the script is made up of official
     characters, homebrew characters or a mixture of both.
+
+    ``clocktower_character_types`` (character ID -> type) and ``homebrew_character_updates`` let bulk callers
+    avoid a query per script: when ``homebrew_character_updates`` is given, homebrew characters are added to it
+    rather than saved, and the caller is responsible for saving them.
+
+    ``official_roles`` is the official role data (see cache.get_official_roles). Pass it in when calling inside a
+    transaction so the external request isn't made while holding locks. None means it is unavailable.
     """
-    entries = [item for item in script_content if item.get("id", "") != META_ID]
-    official_characters = models.ClocktowerCharacter.objects.in_bulk([item.get("id", "") for item in entries])
+    if official_roles is FETCH_OFFICIAL_ROLES:
+        official_roles = cache.get_official_roles()
+    official_role_ids = (
+        None if official_roles is None else {role.get("id") for role in official_roles if isinstance(role, dict)}
+    )
 
-    # Ignore the _meta entry, and official Loric and Fabled characters, as they shouldn't count against
-    # homebrew/hybrid status (homebrew Loric/Fabled characters still count).
-    entries_to_ignore = len(script_content) - len(entries)
+    if clocktower_character_types is None:
+        character_ids = [item.get("id", "") for item in script_content if item.get("id", "") != META_ID]
+        clocktower_character_types = dict(
+            models.ClocktowerCharacter.objects.filter(character_id__in=character_ids).values_list(
+                "character_id", "character_type"
+            )
+        )
+
     non_clocktower_characters = 0
-    official_role_ids = None
+    entries_to_ignore = 0
 
-    for item in entries:
+    for item in script_content:
         character_id = item.get("id", "")
+        if character_id == META_ID:
+            entries_to_ignore += 1
+            continue
 
-        official_character = official_characters.get(character_id)
-        if official_character:
-            if official_character.character_type in (models.CharacterType.LORIC, models.CharacterType.FABLED):
+        character_type = clocktower_character_types.get(character_id)
+        if character_type is not None:
+            # Ignore official Loric and Fabled characters, as they shouldn't count against
+            # homebrew/hybrid status (homebrew Loric/Fabled characters still count).
+            if character_type in (models.CharacterType.LORIC, models.CharacterType.FABLED):
                 entries_to_ignore += 1
             continue
 
-        # It's possible we don't know about this character because it has just been released and it's not been
-        # added to the database. In this case check the script tool for roles and if it's present, don't mark
-        # this as a homebrew character.
-        if official_role_ids is None:
-            official_role_ids = get_official_role_ids()
-        if character_id in official_role_ids:
+        if official_role_ids is not None and character_id in official_role_ids:
+            # It's possible we don't know about this character because it has just been released
+            # and it's not been added to the database. In this case check the official role data
+            # and if it is present, don't mark this as a homebrew character.
             continue
-
-        # If the character element has more than 1 key then it is almost certainly an attempt at a
-        # homebrew/hybrid character, otherwise it's probably official.
-        if len(item) == 1:
+        if official_role_ids is None and len(item.keys()) == 1:
+            # If the character element has more than 1 key then it is almost certainly an attempt at a
+            # homebrew/hybrid character, otherwise it's probably official when the role list is unavailable.
             continue
 
         non_clocktower_characters += 1
+
+        defaults = _homebrew_character_fields(item, character_id)
+        if homebrew_character_updates is not None:
+            homebrew_character_updates[character_id] = models.HomebrewCharacter(
+                character_id=character_id, script=script, **defaults
+            )
+            continue
+
+        if (
+            models.HomebrewCharacter.objects.filter(character_id=character_id, script__isnull=False)
+            .exclude(script=script)
+            .exists()
+        ):
+            # Belongs to another script; never reassign or overwrite it.
+            continue
         models.HomebrewCharacter.objects.update_or_create(
-            character_id=character_id, defaults=_homebrew_character_fields(item, script)
+            character_id=character_id, defaults={"script": script, **defaults}
         )
 
-    if non_clocktower_characters == len(script_content) - entries_to_ignore:
+    countable_entries = len(script_content) - entries_to_ignore
+    if non_clocktower_characters == 0:
+        # This includes a script with nothing but _meta and official Fabled/Loric characters.
+        return models.Homebrewiness.CLOCKTOWER
+    if non_clocktower_characters == countable_entries:
         return models.Homebrewiness.HOMEBREW
-    if non_clocktower_characters > 0:
-        return models.Homebrewiness.HYBRID
-    return models.Homebrewiness.CLOCKTOWER
+    return models.Homebrewiness.HYBRID
 
 
 def supersede_latest_version(script: models.Script, new_version: str) -> tuple[bool, models.ScriptVersion | None]:
@@ -267,6 +295,13 @@ def supersede_latest_version(script: models.Script, new_version: str) -> tuple[b
     return False, None
 
 
+def get_homebrewiness_tag(homebrewiness: models.Homebrewiness) -> models.ScriptTag | None:
+    tag_name = HOMEBREWINESS_TAG_NAMES.get(homebrewiness)
+    if tag_name is None:
+        return None
+    return models.ScriptTag.objects.filter(name=tag_name).first()
+
+
 def create_script_version(
     *,
     script: models.Script,
@@ -277,14 +312,21 @@ def create_script_version(
     pdf,
     notes: str | None,
     is_latest: bool,
-    tags=(),
-    inherited_tags=(),
+    tags: Iterable[models.ScriptTag] = (),
+    inherited_tags: Iterable[models.ScriptTag] = (),
+    official_roles=FETCH_OFFICIAL_ROLES,
 ) -> models.ScriptVersion:
     """
     Create a new version of a script, working out its edition, character counts and homebrew status.
+
+    ``official_roles`` should be fetched (cache.get_official_roles) before any surrounding transaction is opened,
+    so the external request isn't made while holding row locks.
     """
+    if official_roles is FETCH_OFFICIAL_ROLES:
+        official_roles = cache.get_official_roles()
+
     with transaction.atomic():
-        homebrewiness = create_characters_and_determine_homebrew_status(content, script)
+        homebrewiness = create_characters_and_determine_homebrew_status(content, script, official_roles=official_roles)
 
         # The character cache may not know about homebrew characters that were only just created, so look
         # them up directly.
@@ -311,33 +353,29 @@ def create_script_version(
     return script_version
 
 
-def get_homebrewiness_tag(homebrewiness: models.Homebrewiness) -> models.ScriptTag | None:
-    tag_name = HOMEBREWINESS_TAG_NAMES.get(homebrewiness)
-    if tag_name is None:
-        return None
-    return models.ScriptTag.objects.filter(name=tag_name).first()
-
-
-def delete_script_version(script_version: models.ScriptVersion) -> bool:
+def update_script_version(script_version: models.ScriptVersion, cleaned_data: dict, author, user) -> None:
     """
-    Delete a script version. The highest remaining version becomes the latest, and the script itself is
-    deleted if that was its only version.
-
-    Returns whether the script still exists.
+    Update the editable details (not the content) of an existing script version from the upload form.
     """
-    script = script_version.script
-    with transaction.atomic():
-        script_version.delete()
+    script_version.script_type = cleaned_data["script_type"]
+    script_version.author = author
+    if cleaned_data.get("notes", None):
+        script_version.notes = cleaned_data["notes"]
+    if cleaned_data.get("pdf", None):
+        # Delete old PDF if it exists to prevent orphaned files
+        if script_version.pdf:
+            script_version.pdf.delete(save=False)
+        script_version.pdf = cleaned_data["pdf"]
 
-        new_latest_version = script.latest_version()
-        if new_latest_version is None:
-            script.delete()
-            return False
-
-        if not new_latest_version.latest:
-            new_latest_version.latest = True
-            new_latest_version.save(update_fields=["latest"])
-    return True
+    if user.is_staff:
+        # Staff members can see all the tags in the form, so any changes they make
+        # should actually me made.
+        script_version.tags.set(cleaned_data["tags"])
+    else:
+        # Non-staff members can't see non-public tags so add the current non-public tags back
+        current_tags = script_version.tags.filter(public=False)
+        script_version.tags.set(cleaned_data["tags"] | current_tags)
+    script_version.save()
 
 
 def translate_json_content(script_content: list[dict], language: str) -> list[dict]:
@@ -345,7 +383,7 @@ def translate_json_content(script_content: list[dict], language: str) -> list[di
     Replace each character in the script with its full character JSON translated into ``language``.
 
     Characters that aren't official characters can't be translated and are replaced with an empty object.
-    The _meta entry is left as it is.
+    Official characters without a translation are left in their original language. The _meta entry is left as is.
     """
     character_ids = [entry.get("id") for entry in script_content if entry.get("id") != META_ID]
     characters = models.ClocktowerCharacter.objects.in_bulk(character_ids)
