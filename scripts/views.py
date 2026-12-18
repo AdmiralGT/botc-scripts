@@ -25,6 +25,7 @@ from django.http import (
     HttpResponseForbidden,
     HttpResponseRedirect,
     JsonResponse,
+    QueryDict,
 )
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
@@ -261,16 +262,20 @@ class UserScriptsListView(
     def get_filterset_kwargs(self, filterset_class):
         kwargs = super().get_filterset_kwargs(filterset_class)
         data = kwargs["data"]
-        # Without a submitted filter (a plain visit, a sort or page link, or a tag badge link), show all of the
-        # user's scripts, hybrid and homebrew included, so the list isn't mistaken for empty.
-        if data is None or not any(name in data for name in filterset_class.base_filters if name != "tags"):
-            defaults = {"latest": True, "include_hybrid": True, "include_homebrew": True}
-            if data is None:
-                kwargs["data"] = defaults
-            else:
-                kwargs["data"] = data.copy()
-                kwargs["data"].update(defaults)
+        # The filter form carries a hidden marker, and sort, page and tag links keep the query string it submitted.
+        # Without the marker (a plain visit, or a link such as ?search= or ?tags=), show all of the user's scripts,
+        # hybrid and homebrew included, so the list isn't mistaken for empty. With it, the ticked boxes decide.
+        if data is None or filters.FILTER_SUBMITTED_PARAM not in data:
+            data = data.copy() if data is not None else QueryDict(mutable=True)
+            for name in ("include_hybrid", "include_homebrew"):
+                data.setdefault(name, "on")
+            kwargs["data"] = data
         return kwargs
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["filter_submitted_param"] = filters.FILTER_SUBMITTED_PARAM
+        return context
 
 
 def get_comment_data(comment: models.Comment, indent: int) -> list:

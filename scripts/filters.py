@@ -5,6 +5,9 @@ from django_filters import rest_framework as filters
 
 from scripts import models, script_json, widgets
 
+# Hidden field on the script list filter form, so a view can tell a submitted filter from a plain visit or link.
+FILTER_SUBMITTED_PARAM = "filtered"
+
 edition_choices = (
     (models.Edition.BASE, models.Edition.BASE.label),
     (models.Edition.KICKSTARTER, models.Edition.KICKSTARTER.label),
