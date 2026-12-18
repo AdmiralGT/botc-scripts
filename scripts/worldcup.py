@@ -1,6 +1,7 @@
 from collections import Counter
 from typing import Any
 
+from django.db.models import Prefetch
 from django.views import generic
 
 from scripts import models, script_json
@@ -35,7 +36,13 @@ class WorldCupStatisticsView(generic.TemplateView):
         context = super().get_context_data(**kwargs)
         characters_to_display = 5
 
-        queryset = models.ScriptVersion.objects.filter(tags=3, latest=True).select_related("script")
+        queryset = (
+            models.ScriptVersion.objects.filter(tags=3, latest=True)
+            .select_related("script")
+            .prefetch_related(
+                Prefetch("script__versions", queryset=models.ScriptVersion.plain_objects.order_by("version"))
+            )
+        )
 
         if "num" in self.request.GET:
             try:
@@ -65,7 +72,7 @@ class WorldCupStatisticsView(generic.TemplateView):
                 character_count["deletions"][character.character_type][character] = 0
 
         for script_version in queryset:
-            versions = script_version.script.versions.order_by("version")
+            versions = script_version.script.versions.all()
             previous_version = None
             for version in versions:
                 if previous_version:
