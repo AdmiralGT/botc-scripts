@@ -57,11 +57,12 @@ PostgreSQL 13+ mandatory — app uses Postgres-only features, won't run on SQLit
 - `Edition` is `IntegerChoices`. New edition requires updating upload view (noted in comment on enum).
 
 ### Upload pipeline — shared between web and API
-Uploaded JSON parsed; all `num_*`, `edition`, `homebrewiness` fields **derived at upload time** by helpers in `scripts/views.py`:
-`count_character`, `calculate_edition`, `create_characters_and_determine_homebrew_status`, `translate_json_content`.
-**Two upload paths** call these same helpers — keep in sync when changing derivation logic:
+Uploaded JSON parsed; all `num_*`, `edition`, `homebrewiness` fields **derived at upload time** by `scripts/services.py`
+(`create_script_version`, which uses `count_characters_by_type`, `calculate_edition` and
+`create_characters_and_determine_homebrew_status`). Translation is `services.translate_json_content`.
+**Two upload paths** call these same services — keep business logic in `services.py`, not in the views:
 - Web form: `views.ScriptUploadView` / `BaseScriptUploadView`.
-- REST API: `viewsets.VersionViewSet.create` (imports helpers from `views.py`).
+- REST API: `viewsets.VersionViewSet.create`.
 Homebrew status (`CLOCKTOWER`/`HYBRID`/`HOMEBREW`) auto-applies "Hybrid Script"/"Homebrew Script" tags. `latest` flag maintained on upload + delete (promotes next version, or deletes `Script` when last version goes).
 
 ### Pure JSON logic (`scripts/script_json.py`) — the tested core
