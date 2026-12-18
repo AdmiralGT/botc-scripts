@@ -114,6 +114,11 @@
     }    
   
     function CopyLink() {
+        // navigator.clipboard is undefined on non-secure (non-HTTPS) origins.
+        if (!navigator.clipboard) {
+            showAndDismissAlert("Could not copy the link. Please copy it manually.");
+            return;
+        }
         navigator.clipboard.writeText("https://www.botcscripts.com/api/scripts/{{script_version.pk}}/json/").then(
             function () { showAndDismissAlert("Link copied to clipboard"); },
             function () { showAndDismissAlert("Could not copy the link. Please copy it manually."); }
