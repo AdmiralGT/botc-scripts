@@ -73,12 +73,15 @@
         document.addEventListener('submit', function (event) {
             var form = event.target;
             if (event.defaultPrevented || !form.method || form.method.toLowerCase() !== 'post') { return; }
+            var buttons = form.querySelectorAll('button:not([type]), button[type="submit"], input[type="submit"]');
             // Disable after the submit event so the button's own value is still sent.
             setTimeout(function () {
-                form.querySelectorAll('button:not([type]), button[type="submit"], input[type="submit"]').forEach(function (button) {
-                    button.disabled = true;
-                });
+                buttons.forEach(function (button) { button.disabled = true; });
             }, 0);
+            // Re-enable if the POST never navigates away (network failure, file download, 204 response).
+            setTimeout(function () {
+                buttons.forEach(function (button) { button.disabled = false; });
+            }, 8000);
         });
         // Re-enable buttons when returning via the back/forward cache.
         window.addEventListener('pageshow', function (event) {
