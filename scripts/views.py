@@ -1,13 +1,11 @@
 import json as js
 import os
 from collections import Counter
-from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from tempfile import TemporaryFile
 from typing import Any
 from urllib.parse import urlencode
 
-import requests
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import logout
@@ -34,7 +32,6 @@ from django.views import generic
 from django.views.decorators.http import require_GET
 from django_filters.views import FilterView
 from django_tables2.views import SingleTableMixin, SingleTableView
-from versionfield import Version
 
 from scripts import (
     cache,
@@ -44,9 +41,11 @@ from scripts import (
     models,
     popularity,
     script_json,
+    services,
     tables,
 )
 from scripts.redirects import get_safe_redirect_url
+from scripts.utils import parse_positive_int
 
 
 def build_script_count_history(
@@ -283,54 +282,6 @@ def get_comments(script: models.Script) -> dict:
     return comments
 
 
-def count_character(script_content, character_type: models.CharacterType) -> int:
-    count = 0
-    clocktower_characters = cache.get_clocktower_characters()
-    for json_entry in script_content:
-        character = None
-        character_id = ""
-        if isinstance(json_entry, str):
-            character = clocktower_characters.get(json_entry, None)
-        elif isinstance(json_entry, dict):
-            character_id = json_entry.get("id", "")
-            if character_id == "_meta":
-                continue
-            character = clocktower_characters.get(character_id, None)
-            if not character:
-                character = cache.get_homebrew_characters().get(character_id, None)
-
-        if character and character.character_type == character_type:
-            count += 1
-    return count
-
-
-def calculate_edition(script_content: dict) -> int:
-    edition = models.Edition.BASE
-    clocktower_characters = cache.get_clocktower_characters()
-    for json_entry in script_content:
-        character = None
-        character_id = ""
-        if isinstance(json_entry, str):
-            character = clocktower_characters.get(json_entry, None)
-        elif isinstance(json_entry, dict):
-            character_id = json_entry.get("id", "")
-            if character_id == "_meta":
-                continue
-            character = clocktower_characters.get(character_id, None)
-
-        if not character:
-            # We don't know what this character is, therefore this needs
-            # tokens we don't know about.
-            edition = models.Edition.ALL
-        elif character.edition > edition:
-            edition = character.edition
-
-        if edition == models.Edition.ALL:
-            return edition
-
-    return edition
-
-
 class ScriptView(generic.DetailView):
     template_name = "script.html"
     model = models.Script
@@ -415,29 +366,6 @@ class ScriptView(generic.DetailView):
         return context
 
 
-def get_all_roles(edition: models.Edition):
-    roles = []
-    ordering = {}
-    try:
-        r = requests.get("https://botc-tools.vercel.app/sao-sorter/order.json")
-        ordering = r.json()
-    except requests.RequestException:
-        pass
-    for character in models.ClocktowerCharacter.objects.all().filter(edition__lte=edition):
-        roles.append(Role(character.character_id, ordering.get(character.character_id, "7")))
-    roles.sort()
-    return [{"id": x.character_id} for x in roles]
-
-
-@dataclass
-class Role:
-    character_id: str
-    sao_order: str
-
-    def __lt__(self, other):
-        return self.sao_order < other.sao_order
-
-
 def get_edition_from_request(request):
     if "selected_edition" in request.GET:
         for possible_edition in models.Edition:
@@ -452,7 +380,7 @@ class AllRolesScriptView(generic.TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         edition = get_edition_from_request(self.request)
-        context["content"] = get_all_roles(edition)
+        context["content"] = services.get_all_roles(edition)
         context["edition"] = edition
         context["editions"] = models.Edition.choices
         context["languages"] = (
@@ -463,31 +391,9 @@ class AllRolesScriptView(generic.TemplateView):
 
 def download_all_roles_json(request, language: str | None = None) -> FileResponse:
     edition = get_edition_from_request(request)
-    content = get_all_roles(edition)
+    content = services.get_all_roles(edition)
     content = translate_content(content, request, language)
     return json_file_response("all_roles", "", content)
-
-
-def update_script(script_version: models.ScriptVersion, cleaned_data, author, user):
-    script_version.script_type = cleaned_data["script_type"]
-    script_version.author = author
-    if cleaned_data.get("notes", None):
-        script_version.notes = cleaned_data["notes"]
-    if cleaned_data.get("pdf", None):
-        # Delete old PDF if it exists to prevent orphaned files
-        if script_version.pdf:
-            script_version.pdf.delete(save=False)
-        script_version.pdf = cleaned_data["pdf"]
-
-    if user.is_staff:
-        # Staff members can see all the tags in the form, so any changes they make
-        # should actually me made.
-        script_version.tags.set(cleaned_data["tags"])
-    else:
-        # Non-staff members can't see non-public tags so add the current non-public tags back
-        current_tags = script_version.tags.filter(public=False)
-        script_version.tags.set(cleaned_data["tags"] | current_tags)
-    script_version.save()
 
 
 class BaseScriptUploadView(generic.FormView):
@@ -587,12 +493,17 @@ class ScriptUploadView(BaseScriptUploadView):
     def get_success_url(self):
         return "/script/" + str(self.script_version.script.pk)
 
-    @transaction.atomic
     def form_valid(self, form):
+        # Fetch the official role data before taking any row locks: it can mean an external HTTP request.
+        official_roles = cache.get_official_roles()
+        with transaction.atomic():
+            return self.save_script(form, official_roles)
+
+    def save_script(self, form, official_roles):
         user = self.request.user
         json = script_json.get_json_content(form.cleaned_data)
         is_latest = True
-        current_tags = None
+        superseded_version = None
 
         # Temporarily remove getting information from the _meta fields due to them
         # not including spaces.
@@ -644,7 +555,7 @@ class ScriptUploadView(BaseScriptUploadView):
                     )
                     return self.form_invalid(form)
 
-                update_script(script_version, form.cleaned_data, author, user)
+                services.update_script_version(script_version, form.cleaned_data, author, user)
                 self.script_version = script_version
                 return HttpResponseRedirect(self.get_success_url())
             except models.ScriptVersion.DoesNotExist:
@@ -659,78 +570,33 @@ class ScriptUploadView(BaseScriptUploadView):
                         )
                         return self.form_invalid(form)
 
-                    if Version(form.cleaned_data["version"]) > script.latest_version().version:
-                        # This is newer than the latest version, so set that
-                        # version to not be latest.
-                        current_tags = script.latest_version().tags
-                        latest_version = script.latest_version()
-                        latest_version.latest = False
-                        latest_version.save()
-                    else:
-                        # We're uploading an older version than the latest, so don't mark this version
-                        # as the latest, that's still the current latest.
-                        is_latest = False
+                    is_latest, superseded_version = services.supersede_latest_version(
+                        script, form.cleaned_data["version"]
+                    )
 
-        homebrewiness = create_characters_and_determine_homebrew_status(json, script)
+        # Carry over tags from the version being superseded, unless they aren't inheritable, or they are public
+        # tags the user has chosen to remove in the form.
+        inherited_tags = []
+        if superseded_version:
+            inherited_tags = [
+                tag
+                for tag in superseded_version.tags.all()
+                if tag.inheritable and not (tag.public and tag not in form.cleaned_data["tags"])
+            ]
 
-        num_townsfolk = count_character(json, models.CharacterType.TOWNSFOLK)
-        num_outsiders = count_character(json, models.CharacterType.OUTSIDER)
-        num_minions = count_character(json, models.CharacterType.MINION)
-        num_demons = count_character(json, models.CharacterType.DEMON)
-        num_fabled = count_character(json, models.CharacterType.FABLED)
-        num_loric = count_character(json, models.CharacterType.LORIC)
-        num_travellers = count_character(json, models.CharacterType.TRAVELLER)
-        edition = calculate_edition(json)
-
-        # Create the Script Version object from the form.
-        self.script_version = models.ScriptVersion.objects.create(
+        self.script_version = services.create_script_version(
+            script=script,
+            content=json,
             version=form.cleaned_data["version"],
             script_type=form.cleaned_data["script_type"],
-            content=json,
-            script=script,
-            pdf=form.cleaned_data["pdf"],
             author=author,
-            latest=is_latest,
-            num_townsfolk=num_townsfolk,
-            num_outsiders=num_outsiders,
-            num_minions=num_minions,
-            num_demons=num_demons,
-            num_fabled=num_fabled,
-            num_loric=num_loric,
-            num_travellers=num_travellers,
-            edition=edition,
-            homebrewiness=homebrewiness,
+            pdf=form.cleaned_data["pdf"],
+            notes=form.cleaned_data.get("notes"),
+            is_latest=is_latest,
+            tags=form.cleaned_data["tags"],
+            inherited_tags=inherited_tags,
+            official_roles=official_roles,
         )
-        if form.cleaned_data.get("notes", None):
-            self.script_version.notes = form.cleaned_data["notes"]
-            self.script_version.save()
-
-        # Set the tags to be what the form indicates should be set
-        self.script_version.tags.set(form.cleaned_data["tags"])
-
-        # Re-add public tags that are inheritable and haven't been included
-        if current_tags:
-            for tag in current_tags.all():
-                # If the tag is public, and wasn't included in the form
-                # or the tag is not inheritable, remove it from the tags to
-                # add.
-                if tag.public and tag not in form.cleaned_data["tags"] or not tag.inheritable:
-                    current_tags.remove(tag)
-            self.script_version.tags.add(*current_tags.all())
-
-        if homebrewiness == models.Homebrewiness.HYBRID:
-            try:
-                hybrid_tag = models.ScriptTag.objects.get(name="Hybrid Script")
-                self.script_version.tags.add(hybrid_tag)
-            except models.ScriptTag.DoesNotExist:
-                pass
-        elif homebrewiness == models.Homebrewiness.HOMEBREW:
-            try:
-                homebrew_tag = models.ScriptTag.objects.get(name="Homebrew Script")
-                self.script_version.tags.add(homebrew_tag)
-            except models.ScriptTag.DoesNotExist:
-                pass
-
         return HttpResponseRedirect(self.get_success_url())
 
 
@@ -814,7 +680,7 @@ class StatisticsView(ActiveFilterStyleMixin, generic.ListView, FilterView):
         context = super().get_context_data(**kwargs)
         context["script_count_history_dates"], context["script_count_history_values"] = self.get_script_count_history()
         stats_character = None
-        characters_to_display = 25
+        characters_to_display = parse_positive_int(self.request.GET.get("num"), default=25)
 
         # plain_objects, not objects: statistics only ever count, so the default manager's
         # vote/favourite annotations are joins and a GROUP BY for data that is never read.
@@ -845,15 +711,6 @@ class StatisticsView(ActiveFilterStyleMixin, generic.ListView, FilterView):
                 tags = models.ScriptTag.objects.get(pk=self.request.GET.get("tags"))
                 if tags:
                     queryset = queryset.filter(tags__in=[tags])
-            except ValueError:
-                pass
-
-        if "num" in self.request.GET:
-            try:
-                if int(self.request.GET.get("num")):
-                    characters_to_display = int(self.request.GET.get("num"))
-                    if characters_to_display < 1:
-                        characters_to_display = 25
             except ValueError:
                 pass
 
@@ -1061,37 +918,10 @@ def favourite_script(request, pk: int) -> None:
     return redirect_to_next(request)
 
 
-def translate_character(character_id: str, language: str) -> dict:
-    try:
-        character = models.ClocktowerCharacter.objects.get(character_id=character_id)
-    except models.ClocktowerCharacter.DoesNotExist:
-        return {}
-
-    original_character = character.full_character_json()
-    try:
-        translation = models.Translation.objects.get(character_id=character_id, language=language)
-        translated_character = translation.full_character_json()
-    except models.Translation.DoesNotExist:
-        return original_character
-
-    return_object = {**original_character, **translated_character}
-    return return_object
-
-
-def translate_json_content(json_content: list, language: str):
-    translated_content = []
-    for character_id in json_content:
-        if character_id.get("id") == "_meta":
-            translated_content.append(character_id)
-            continue
-        translated_content.append(translate_character(character_id.get("id"), language))
-    return translated_content
-
-
 def translate_content(content, request, language):
     if language or request.GET.get("language_select"):
         language = language if language else request.GET.get("language_select")
-        return translate_json_content(content, language)
+        return services.translate_json_content(content, language)
     return content
 
 
@@ -1518,125 +1348,3 @@ class UpdateDatabaseView(LoginRequiredMixin, generic.FormView):
                 continue
 
         return HttpResponseRedirect(self.get_success_url())
-
-
-def get_character_type_from_team(team):
-    match team:
-        case "townsfolk":
-            return models.CharacterType.TOWNSFOLK
-        case "outsider":
-            return models.CharacterType.OUTSIDER
-        case "minion":
-            return models.CharacterType.MINION
-        case "demon":
-            return models.CharacterType.DEMON
-        case "traveler" | "traveller":
-            return models.CharacterType.TRAVELLER
-        case "fabled":
-            return models.CharacterType.FABLED
-        case "loric":
-            return models.CharacterType.LORIC
-        case _:
-            return models.CharacterType.UNKNOWN
-
-
-def character_missing_from_database(character_id, roles):
-    for role in roles:
-        if character_id == role.get("id", "UNKNOWN CHARACTER"):
-            return True
-    return False
-
-
-def create_characters_and_determine_homebrew_status(
-    script_content: dict,
-    script: models.Script,
-    *,
-    clocktower_character_types: dict[str, str] | None = None,
-    homebrew_character_updates: dict[str, models.HomebrewCharacter] | None = None,
-):
-    homebrewiness = models.Homebrewiness.CLOCKTOWER
-    non_clocktower_characters = 0
-    entries_to_ignore = 0
-    roles = cache.get_official_roles()
-
-    for item in script_content:
-        character_id = item.get("id", "")
-        if character_id == "_meta":
-            entries_to_ignore += 1
-            continue
-
-        if clocktower_character_types is None:
-            try:
-                character_type = (
-                    models.ClocktowerCharacter.objects.only("character_type")
-                    .get(character_id=character_id)
-                    .character_type
-                )
-            except models.ClocktowerCharacter.DoesNotExist:
-                character_type = None
-        else:
-            character_type = clocktower_character_types.get(character_id)
-
-        if character_type is not None:
-            # Ignore official Loric and Fabled characters, as they shouldn't count against
-            # homebrew/hybrid status (homebrew Loric/Fabled characters still count).
-            if character_type in (
-                models.CharacterType.LORIC,
-                models.CharacterType.FABLED,
-            ):
-                entries_to_ignore += 1
-            continue
-
-        if roles is not None and character_missing_from_database(character_id, roles):
-            # It's possible we don't know about this character because it has just been released
-            # and it's not been added to the database. In this case check the official role data
-            # and if it is present, don't mark this as a homebrew character.
-            continue
-        if roles is None and len(item.keys()) == 1:
-            # If the character element has more than 1 key then it is almost certainly an attempt at a
-            # homebrew/hybrid character, otherwise it's probably official when the role list is unavailable.
-            continue
-
-        non_clocktower_characters += 1
-
-        image_url = item.get("image")
-        if isinstance(image_url, list):
-            image_url = ",".join(image_url)
-        defaults = {
-            "character_name": (item.get("name") or character_id)[:30],
-            "image_url": image_url,
-            "character_type": get_character_type_from_team(item.get("team")).value,
-            "ability": item.get("ability") or "",
-            "first_night_position": item.get("firstNight", None),
-            "other_night_position": item.get("otherNight", None),
-            "first_night_reminder": item.get("firstNightReminder", None),
-            "other_night_reminder": item.get("otherNightReminder", None),
-            "global_reminders": ",".join(item.get("remindersGlobal", [])),
-            "reminders": ",".join(item.get("reminders", [])),
-            "modifies_setup": item.get("setup", False),
-        }
-        if homebrew_character_updates is not None:
-            homebrew_character_updates[character_id] = models.HomebrewCharacter(
-                character_id=character_id,
-                script=script,
-                **defaults,
-            )
-        else:
-            if (
-                models.HomebrewCharacter.objects.filter(character_id=character_id, script__isnull=False)
-                .exclude(script=script)
-                .exists()
-            ):
-                # Belongs to another script; never reassign or overwrite it.
-                continue
-            models.HomebrewCharacter.objects.update_or_create(
-                character_id=character_id,
-                defaults={"script": script, **defaults},
-            )
-
-    if non_clocktower_characters == len(script_content) - entries_to_ignore:
-        homebrewiness = models.Homebrewiness.HOMEBREW
-    elif non_clocktower_characters > 0:
-        homebrewiness = models.Homebrewiness.HYBRID
-
-    return homebrewiness
