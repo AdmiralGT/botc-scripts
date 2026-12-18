@@ -4,6 +4,7 @@ from typing import Any
 from django.views import generic
 
 from scripts import models, script_json
+from scripts.utils import parse_positive_int
 
 
 class WorldCupView(generic.TemplateView):
@@ -33,20 +34,10 @@ class WorldCupStatisticsView(generic.TemplateView):
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         context = super().get_context_data(**kwargs)
-        characters_to_display = 5
+        characters_to_display = parse_positive_int(self.request.GET.get("num"), default=5)
 
         queryset = models.ScriptVersion.objects.filter(tags=3)
         queryset = queryset.filter(latest=True)
-
-        if "num" in self.request.GET:
-            try:
-                int(self.request.GET.get("num"))
-                if int(self.request.GET.get("num")):
-                    characters_to_display = int(self.request.GET.get("num"))
-                    if characters_to_display < 1:
-                        characters_to_display = 5
-            except ValueError:
-                pass
 
         context["total"] = queryset.count()
 

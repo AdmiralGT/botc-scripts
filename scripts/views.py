@@ -45,6 +45,7 @@ from scripts import (
     tables,
 )
 from scripts.redirects import get_safe_redirect_url
+from scripts.utils import parse_positive_int
 
 
 def build_script_count_history(
@@ -679,7 +680,7 @@ class StatisticsView(ActiveFilterStyleMixin, generic.ListView, FilterView):
         context = super().get_context_data(**kwargs)
         context["script_count_history_dates"], context["script_count_history_values"] = self.get_script_count_history()
         stats_character = None
-        characters_to_display = 25
+        characters_to_display = parse_positive_int(self.request.GET.get("num"), default=25)
 
         # plain_objects, not objects: statistics only ever count, so the default manager's
         # vote/favourite annotations are joins and a GROUP BY for data that is never read.
@@ -710,15 +711,6 @@ class StatisticsView(ActiveFilterStyleMixin, generic.ListView, FilterView):
                 tags = models.ScriptTag.objects.get(pk=self.request.GET.get("tags"))
                 if tags:
                     queryset = queryset.filter(tags__in=[tags])
-            except ValueError:
-                pass
-
-        if "num" in self.request.GET:
-            try:
-                if int(self.request.GET.get("num")):
-                    characters_to_display = int(self.request.GET.get("num"))
-                    if characters_to_display < 1:
-                        characters_to_display = 25
             except ValueError:
                 pass
 
