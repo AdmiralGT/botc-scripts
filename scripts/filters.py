@@ -34,11 +34,22 @@ def filter_homebrewiness(queryset, include_hybrid, include_homebrew):
     return queryset
 
 
+# pg_trgm's default pg_trgm.similarity_threshold, used by the % operator (__trigram_similar).
+PG_TRGM_SIMILARITY_THRESHOLD = 0.3
+
+
 def trigram_filter(queryset, field, value, alias, min_similarity=0):
     """
     Annotates the queryset with the trigram similarity of field to value (as alias) and keeps rows above min_similarity.
+
+    A bare similarity(...) > x comparison can't use the gin_trgm_ops indexes on script name and author, but the %
+    operator can. When min_similarity is at least the % threshold, % only matches a superset of the rows we keep, so
+    it is added as an index-backed pre-filter without changing the results. Below the threshold (e.g. the default of 0,
+    "shares any trigram"), % would drop matches, so the comparison alone is used.
     """
     queryset = queryset.annotate(**{alias: TrigramSimilarity(field, value)})
+    if min_similarity >= PG_TRGM_SIMILARITY_THRESHOLD:
+        queryset = queryset.filter(**{f"{field}__trigram_similar": value})
     return queryset.filter(**{f"{alias}__gt": min_similarity})
 
 

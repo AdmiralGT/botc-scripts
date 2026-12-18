@@ -43,7 +43,7 @@ No single settings file — module chosen per context:
 
 PostgreSQL 13+ mandatory — app uses Postgres-only features, won't run on SQLite despite `db.sqlite3` gitignore entry:
 - `JSONField` `content__contains` lookups (statistics, character filtering)
-- `TrigramSimilarity` for name/author search — needs `pg_trgm` extension. **Not** in migrations by default; add `TrigramExtension()` migration manually (see `DEVELOPMENT.md`).
+- `TrigramSimilarity` for name/author search — needs the `pg_trgm` extension, created by migration `0053_enable_pg_trgm` (`TrigramExtension()`). The connecting role must be allowed to create it (on Azure, `pg_trgm` must be allow-listed in the `azure.extensions` server parameter).
 - `.distinct("language")` (DISTINCT ON)
 
 ## Architecture
