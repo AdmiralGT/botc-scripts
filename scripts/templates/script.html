@@ -352,7 +352,7 @@
         <a class="nav-link" id="similarity-tab" data-toggle="tab" href="#similarity" role="tab" aria-controls="similarity" aria-selected="false">Similar Scripts</a>
     </li>
     {% endif %}
-    {% if script_version.collections.count > 0 %}
+    {% if collections %}
     <li class="nav-item">
         <a class="nav-link" id="collection-tab" data-toggle="tab" href="#collection" role="tab" aria-controls="collection" aria-selected="false">Collections</a>
     </li>
@@ -484,7 +484,7 @@
     </div>
     <div class="tab-pane fade col-sm-6" id="collection" role="tabpanel" aria-labelledby="collection-tab">
         <ul class="p-0">
-            {% for collection in script_version.collections.all %}
+            {% for collection in collections %}
                 <li><a href="/collection/{{collection.pk}}">{{collection.name}}</a></li>
             {% endfor %}
         </ul>
