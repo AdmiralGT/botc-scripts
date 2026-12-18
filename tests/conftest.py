@@ -21,6 +21,9 @@ def django_db_setup(django_db_setup, django_db_blocker):
     with django_db_blocker.unblock():
         with connection.cursor() as cursor:
             cursor.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
+        # Loaded once per session and relied on by every test. A test using transactional_db (or
+        # TransactionTestCase) flushes the database afterwards and would wipe these characters for
+        # every later test, so such tests must reload the fixture themselves.
         call_command("loaddata", CHARACTERS_FIXTURE, verbosity=0)
 
 
@@ -55,8 +58,11 @@ def other_user(django_user_model):
 def make_script(db):
     def _make_script(name="Trouble Brewing", version="1", content=None, owner=None, author="Author", **fields):
         content = content if content is not None else TROUBLE_BREWING
-        script, _ = models.Script.objects.get_or_create(name=name, defaults={"owner": owner})
-        return models.ScriptVersion.objects.create(
+        script, created = models.Script.objects.get_or_create(name=name, defaults={"owner": owner})
+        if not created and owner is not None and script.owner != owner:
+            script.owner = owner
+            script.save(update_fields=["owner"])
+        version = models.ScriptVersion.objects.create(
             script=script,
             version=version,
             content=content,
@@ -71,6 +77,10 @@ def make_script(db):
             edition=calculate_edition(content),
             **fields,
         )
+        # Mirror a real upload: only the highest version of a script is flagged latest.
+        script.refresh_latest_flag()
+        version.refresh_from_db()
+        return version
 
     return _make_script
 

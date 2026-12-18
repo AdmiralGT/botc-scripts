@@ -9,14 +9,16 @@ pytestmark = pytest.mark.django_db
 
 
 def test_script_list_shows_latest_versions(client, make_script):
-    make_script(name="Old Script", version="1", latest=False)
-    make_script(name="Current Script", version="1")
+    old = make_script(name="Evolving Script", version="1")
+    current = make_script(name="Evolving Script", version="2")
+    other = make_script(name="Other Script", version="1")
 
     response = client.get("/")
 
     assert response.status_code == 200
-    assert "Current Script" in response.content.decode()
-    assert "Old Script" not in response.content.decode()
+    listed = {version.pk for version in response.context["table"].data}
+    assert listed == {current.pk, other.pk}
+    assert old.pk not in listed
 
 
 def test_script_page_renders(client, make_script):

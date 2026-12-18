@@ -31,7 +31,7 @@ def test_list_scripts(api_client, make_script):
 
 
 def test_list_latest_only(api_client, make_script):
-    make_script(version="1", latest=False)
+    make_script(version="1")
     latest = make_script(version="2")
 
     response = api_client.get("/api/scripts/", {"latest": "true"})

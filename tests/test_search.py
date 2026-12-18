@@ -32,7 +32,7 @@ def test_search_by_included_character(search, make_script):
 
 
 def test_search_excludes_older_versions_by_default(search, make_script):
-    make_script(version="1", latest=False)
+    make_script(version="1")
     latest = make_script(version="2")
 
     assert search() == [latest]
