@@ -16,7 +16,8 @@
         })();
     </script>
     {% bootstrap_css %}
-    <link rel="stylesheet" href="{% static 'css/site.css' %}">
+    {# Bump ?v= whenever site.css changes: prod serves static files from Azure Blob without hashed names. #}
+    <link rel="stylesheet" href="{% static 'css/site.css' %}?v=20261218">
     {% bootstrap_javascript jquery='full' %}
     <meta name="google-site-verification" content="e7R5G0n4MYvX8KBMqBcy6QS-0sLf-10F6Fp3CULDhVI" />
     {% block extra_head %}{% endblock %}
@@ -74,7 +75,7 @@
             if (event.defaultPrevented || !form.method || form.method.toLowerCase() !== 'post') { return; }
             // Disable after the submit event so the button's own value is still sent.
             setTimeout(function () {
-                form.querySelectorAll('button[type="submit"], input[type="submit"]').forEach(function (button) {
+                form.querySelectorAll('button:not([type]), button[type="submit"], input[type="submit"]').forEach(function (button) {
                     button.disabled = true;
                 });
             }, 0);
@@ -82,7 +83,7 @@
         // Re-enable buttons when returning via the back/forward cache.
         window.addEventListener('pageshow', function (event) {
             if (event.persisted) {
-                document.querySelectorAll('button[type="submit"], input[type="submit"]').forEach(function (button) {
+                document.querySelectorAll('button:not([type]), button[type="submit"], input[type="submit"]').forEach(function (button) {
                     button.disabled = false;
                 });
             }
