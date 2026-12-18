@@ -14,6 +14,9 @@
     {% if script_order_oldest_first %}
         <input type="hidden" name="script_order" value="asc">
     {% endif %}
+    {% if filter_submitted_param %}
+        <input type="hidden" name="{{ filter_submitted_param }}" value="1">
+    {% endif %}
     <div class="form-group row p-1 mb-0">
         {% bootstrap_form filter.form exclude='tags' layout='inline' form_group_class="mb-0 m-1" bound_css_class="" %}
     </div>

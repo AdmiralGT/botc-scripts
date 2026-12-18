@@ -5,6 +5,9 @@ from django_filters import rest_framework as filters
 
 from scripts import models, script_json, widgets
 
+# Hidden field on the script list filter form, so a view can tell a submitted filter from a plain visit or link.
+FILTER_SUBMITTED_PARAM = "filtered"
+
 edition_choices = (
     (models.Edition.BASE, models.Edition.BASE.label),
     (models.Edition.KICKSTARTER, models.Edition.KICKSTARTER.label),
@@ -211,6 +214,18 @@ class PopularityScriptVersionFilter(ScriptVersionFilter):
             "tags",
             "mono_demon",
         ]
+
+
+class UserScriptVersionFilter(ScriptVersionFilter):
+    """
+    Filter for My Scripts and Favourites, where hybrid and homebrew scripts are shown by default. Marking them as
+    initially ticked keeps those default boxes from being styled as active filters.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name in ("include_hybrid", "include_homebrew"):
+            self.filters[name].field.initial = True
 
 
 class FavouriteScriptVersionFilter(ScriptVersionFilter):
