@@ -405,7 +405,7 @@ class ScriptView(generic.DetailView):
         visible = Q(is_public=True)
         if self.request.user.is_authenticated:
             visible |= Q(owner=self.request.user)
-        context["collections"] = list(current_script.collections.filter(visible))
+        context["collections"] = list(current_script.collections.filter(visible).order_by("pk"))
         context["languages"] = (
             models.Translation.objects.values_list("language", flat=True).distinct("language").order_by("language")
         )
