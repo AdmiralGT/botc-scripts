@@ -152,6 +152,7 @@ class Script(models.Model):
     class Meta:
         indexes = [
             models.Index(fields=["owner"], name="script_owner_idx"),
+            # Backs the % (trigram_similar) pre-filter in trigram_filter (scripts/filters.py).
             GinIndex(fields=["name"], name="script_name_trgm_idx", opclasses=["gin_trgm_ops"]),
             models.Index(fields=["num_votes"], name="script_num_votes_idx"),
             models.Index(fields=["num_favourites"], name="script_num_favourites_idx"),
@@ -269,7 +270,7 @@ class ScriptVersion(models.Model):
             models.Index(fields=["num_travellers"], name="sv_num_travellers_idx"),
             models.Index(fields=["latest", "homebrewiness"], name="sv_latest_and_homebrew_idx"),
             GinIndex(fields=["content"], name="sv_content_gin_idx"),
-            # Backs the TrigramSimilarity search on author in scripts/filters.py.
+            # Backs the % (trigram_similar) pre-filter in trigram_filter (scripts/filters.py).
             GinIndex(fields=["author"], name="sv_author_trgm_idx", opclasses=["gin_trgm_ops"]),
         ]
         constraints = [
