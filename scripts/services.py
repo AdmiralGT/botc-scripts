@@ -276,9 +276,13 @@ def create_characters_and_determine_homebrew_status(
     return models.Homebrewiness.HYBRID
 
 
-def supersede_latest_version(script: models.Script, new_version: str) -> tuple[bool, models.ScriptVersion | None]:
+def supersede_latest_version(
+    script: models.Script, new_version: str | Version
+) -> tuple[bool, models.ScriptVersion | None]:
     """
     Mark the script's current latest version as no longer the latest if ``new_version`` is newer than it.
+
+    ``new_version`` can be a version string (from a form) or a Version (from a serializer's validated data).
 
     Returns whether the new version will be the latest, and the version that was superseded (if any).
     """
@@ -286,7 +290,7 @@ def supersede_latest_version(script: models.Script, new_version: str) -> tuple[b
     if latest_version is None:
         return True, None
 
-    if Version(new_version) > latest_version.version:
+    if Version(str(new_version)) > latest_version.version:
         latest_version.latest = False
         latest_version.save(update_fields=["latest"])
         return True, latest_version
