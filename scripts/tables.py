@@ -171,7 +171,7 @@ class PopularityClocktowerTable(ClocktowerTable):
         accessor="score",
         verbose_name="Likes change",
         order_by=("-score", "-pk"),
-        attrs=table_class,
+        attrs=cell("likes", table_class),
     )
 
     num_favs = tables.TemplateColumn(
@@ -179,7 +179,7 @@ class PopularityClocktowerTable(ClocktowerTable):
         accessor="num_favs",
         verbose_name="Favourites change",
         order_by=("-num_favs", "-pk"),
-        attrs=table_class,
+        attrs=cell("favs", table_class),
     )
 
     class Meta(ClocktowerTable.Meta):
@@ -191,7 +191,7 @@ class UserPopularityClocktowerTable(PopularityClocktowerTable):
         template_name="script_table/actions/authenticated.html",
         orderable=False,
         verbose_name="",
-        attrs=script_table_actions_class,
+        attrs=cell("actions", script_table_actions_class),
     )
 
     class Meta(PopularityClocktowerTable.Meta):
