@@ -268,6 +268,11 @@ class AdvancedSearchForm(forms.Form):
         self.fields["number_of_travellers"].choices = traveller_choices
         self.fields["number_of_loric"].choices = loric_choices
 
+    @property
+    def team_counts_in_use(self):
+        """True when any number_of_* field has a value or an error, so its collapsed section should start open."""
+        return any(self[name].value() or self[name].errors for name in self.fields if name.startswith("number_of_"))
+
 
 class UpdateDatabaseForm(forms.Form):
     # start = forms.IntegerField(
