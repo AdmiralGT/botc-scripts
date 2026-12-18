@@ -12,7 +12,7 @@ BATCH_SIZE = 1000
 class Command(BaseCommand):
     help = (
         f"Delete script engagement events older than {ENGAGEMENT_EVENT_RETENTION_DAYS} days, "
-        "the longest window the popularity views read"
+        "the longest window the popularity views read plus a one-day buffer"
     )
 
     def add_arguments(self, parser):
@@ -39,7 +39,8 @@ class Command(BaseCommand):
 
             batch_deleted, _ = ScriptEngagementEvent.objects.filter(pk__in=event_pks).delete()
             deleted += batch_deleted
-            self.stdout.write(f"Progress: {deleted} deleted")
+            if options["verbosity"] >= 2:
+                self.stdout.write(f"Progress: {deleted} deleted")
 
         self.stdout.write(
             self.style.SUCCESS(f"Successfully deleted {deleted} engagement events older than {cutoff.isoformat()}")
