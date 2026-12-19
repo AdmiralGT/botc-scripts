@@ -3,6 +3,11 @@ from datetime import date, timedelta
 
 POPULARITY_PERIODS = (7, 14, 21, 28, 45, 60, 90)
 DEFAULT_POPULARITY_PERIOD_INDEX = POPULARITY_PERIODS.index(28)
+POPULARITY_HISTORY_DAYS = 90
+# Engagement events older than this are pruned, so anything that reads them must stay within
+# now() - ENGAGEMENT_EVENT_RETENTION_DAYS. The extra day is a buffer so a read window never sits
+# exactly on the prune cutoff.
+ENGAGEMENT_EVENT_RETENTION_DAYS = max(*POPULARITY_PERIODS, POPULARITY_HISTORY_DAYS) + 1
 
 
 def normalize_period_index(value: str | None) -> int:
