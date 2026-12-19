@@ -1,0 +1,7 @@
+{% load bootstrap_icons %}
+
+{% if record.is_public %}
+    <span role="img" aria-label="Public" class="text-success">{% bs_icon "check-circle-fill" %}</span>
+{% else %}
+    <span role="img" aria-label="Private" class="text-danger">{% bs_icon "x-circle-fill" %}</span>
+{% endif %}
