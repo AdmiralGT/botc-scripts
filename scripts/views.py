@@ -402,6 +402,10 @@ class ScriptView(generic.DetailView):
         context["changes"] = changes
         context["script_version"] = current_script
         context["comments"] = get_comments(current_script.script)
+        visible = Q(is_public=True)
+        if self.request.user.is_authenticated:
+            visible |= Q(owner=self.request.user)
+        context["collections"] = list(current_script.collections.filter(visible).order_by("pk"))
         context["languages"] = (
             models.Translation.objects.values_list("language", flat=True).distinct("language").order_by("language")
         )
