@@ -65,14 +65,11 @@ def get_characters(script_version):
     ]
     characters_by_type = {t: [] for t in type_order}
 
-    clocktower_characters = cache.get_clocktower_characters()
-    homebrew_characters = cache.get_homebrew_characters()
-
     for character in script_version.content:
         char_id = character.get("id", "_meta")
         if char_id == "_meta":
             continue
-        char_obj = clocktower_characters.get(char_id) or homebrew_characters.get(char_id)
+        char_obj = cache.get_character(char_id)
         if char_obj:
             char_name = char_obj.character_name
             char_type = char_obj.character_type
@@ -113,13 +110,7 @@ def get_colour_from_character_type(character_type):
 
 @register.simple_tag()
 def character_colourisation(character_id):
-    clocktower_characters = cache.get_clocktower_characters()
-    character = clocktower_characters.get(character_id)
-    if character:
-        return get_colour_from_character_type(character.character_type)
-
-    homebrew_characters = cache.get_homebrew_characters()
-    character = homebrew_characters.get(character_id)
+    character = cache.get_character(character_id)
     if character:
         return get_colour_from_character_type(character.character_type)
     return "class=char-unknown"
@@ -131,17 +122,8 @@ def character_type_change(content, counter):
         prev_character_id = content[counter - 1].get("id", None)
         curr_character_id = content[counter].get("id", None)
 
-        clocktower_characters = cache.get_clocktower_characters()
-
-        prev_character = clocktower_characters.get(prev_character_id)
-        curr_character = clocktower_characters.get(curr_character_id)
-
-        if not prev_character or not curr_character:
-            homebrew_characters = cache.get_homebrew_characters()
-            if not prev_character:
-                prev_character = homebrew_characters.get(prev_character_id)
-            if not curr_character:
-                curr_character = homebrew_characters.get(curr_character_id)
+        prev_character = cache.get_character(prev_character_id)
+        curr_character = cache.get_character(curr_character_id)
 
         if not prev_character or not curr_character:
             return False
@@ -153,16 +135,9 @@ def character_type_change(content, counter):
 
 @register.simple_tag()
 def convert_id_to_friendly_text(character_id):
-    clocktower_characters = cache.get_clocktower_characters()
-    text = clocktower_characters.get(character_id)
-    if text:
-        return text.character_name
-
-    homebrew_characters = cache.get_homebrew_characters()
-    text = homebrew_characters.get(character_id)
-    if text:
-        return text.character_name
-
+    character = cache.get_character(character_id)
+    if character:
+        return character.character_name
     return character_id
 
 

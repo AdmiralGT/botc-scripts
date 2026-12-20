@@ -3,7 +3,7 @@ from itertools import islice
 from django.core.management.base import BaseCommand
 
 from scripts.models import ClocktowerCharacter, HomebrewCharacter, Homebrewiness, ScriptTag, ScriptVersion
-from scripts.views import create_characters_and_determine_homebrew_status
+from scripts.services import create_characters_and_determine_homebrew_status
 
 HYBRID_TAG_ID = 49
 HOMEBREW_TAG_ID = 50

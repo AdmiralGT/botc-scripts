@@ -11,16 +11,9 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
-from versionfield import Version
 
+from scripts import cache, models, script_json, serializers, services, validators
 from scripts import filters as filtersets
-from scripts import models, script_json, serializers, validators
-from scripts.views import (
-    calculate_edition,
-    count_character,
-    create_characters_and_determine_homebrew_status,
-    translate_json_content,
-)
 
 
 class ScriptApiPermissions(BasePermission):
@@ -98,8 +91,13 @@ class VersionViewSet(viewsets.ModelViewSet):
         return [permission() for permission in permission_classes]
 
     @authentication_classes([BasicAuthentication])
-    @transaction.atomic
     def create(self, request, *args, **kwargs):
+        # Fetch the official role data before taking any row locks: it can mean an external HTTP request.
+        official_roles = cache.get_official_roles()
+        with transaction.atomic():
+            return self._create(request, official_roles, *args, **kwargs)
+
+    def _create(self, request, official_roles, *args, **kwargs):
         if settings.UPLOAD_DISABLED and not (request.user.is_authenticated and request.user.is_staff):
             return Response({"error": "Uploads are currently disabled."}, status=status.HTTP_403_FORBIDDEN)
         kwargs.setdefault("context", self.get_serializer_context())
@@ -107,7 +105,6 @@ class VersionViewSet(viewsets.ModelViewSet):
         if not serializer.is_valid(raise_exception=True):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         is_latest = True
-        current_tags = None
 
         json = script_json.get_json_content(serializer.validated_data)
         existing_script = models.Script.objects.filter(name=serializer.validated_data.get("name")).first()
@@ -132,68 +129,25 @@ class VersionViewSet(viewsets.ModelViewSet):
 
         serializer.is_createable(raise_exception=True)
 
-        if not created and script.latest_version():
-            # This script has a latest version, and this is a newer version being added.
-            if Version(serializer.validated_data.get("version")) > script.latest_version().version:
-                # Copy the tags from the latest version to this new version, and update the
-                current_tags = script.latest_version().tags
-                latest_version = script.latest_version()
-                latest_version.latest = False
-                latest_version.save()
-            else:
-                # This version is older than the latest version, so don't mark it as the latest.
-                is_latest = False
+        superseded_version = None
+        if not created:
+            is_latest, superseded_version = services.supersede_latest_version(
+                script, serializer.validated_data.get("version")
+            )
 
-        homebrewiness = create_characters_and_determine_homebrew_status(json, script)
-
-        num_townsfolk = count_character(json, models.CharacterType.TOWNSFOLK)
-        num_outsiders = count_character(json, models.CharacterType.OUTSIDER)
-        num_minions = count_character(json, models.CharacterType.MINION)
-        num_demons = count_character(json, models.CharacterType.DEMON)
-        num_fabled = count_character(json, models.CharacterType.FABLED)
-        num_loric = count_character(json, models.CharacterType.LORIC)
-        num_travellers = count_character(json, models.CharacterType.TRAVELLER)
-        edition = calculate_edition(json)
-
-        # Create the Script Version object from the form.
-        self.script_version = models.ScriptVersion.objects.create(
+        self.script_version = services.create_script_version(
+            script=script,
+            content=json,
             version=serializer.validated_data.get("version"),
             script_type=serializer.validated_data.get("script_type"),
-            content=json,
-            script=script,
-            pdf=serializer.validated_data.get("pdf") or None,
             author=serializer.validated_data.get("author") or None,
-            latest=is_latest,
-            num_townsfolk=num_townsfolk,
-            num_outsiders=num_outsiders,
-            num_minions=num_minions,
-            num_demons=num_demons,
-            num_fabled=num_fabled,
-            num_loric=num_loric,
-            num_travellers=num_travellers,
-            edition=edition,
-            homebrewiness=homebrewiness,
+            pdf=serializer.validated_data.get("pdf") or None,
+            notes=serializer.validated_data.get("notes"),
+            is_latest=is_latest,
+            # Copy all the tags from the version being superseded.
+            inherited_tags=superseded_version.tags.all() if superseded_version else (),
+            official_roles=official_roles,
         )
-        if serializer.validated_data.get("notes", None):
-            self.script_version.notes = serializer.validated_data.get("notes")
-            self.script_version.save()
-
-        # Re-add public tags that are inheritable and haven't been included
-        if current_tags:
-            self.script_version.tags.add(*current_tags.all())
-
-        if homebrewiness == models.Homebrewiness.HYBRID:
-            try:
-                hybrid_tag = models.ScriptTag.objects.get(name="Hybrid Script")
-                self.script_version.tags.add(hybrid_tag)
-            except models.ScriptTag.DoesNotExist:
-                pass
-        elif homebrewiness == models.Homebrewiness.HOMEBREW:
-            try:
-                homebrew_tag = models.ScriptTag.objects.get(name="Homebrew Script")
-                self.script_version.tags.add(homebrew_tag)
-            except models.ScriptTag.DoesNotExist:
-                pass
 
         return Response(status=status.HTTP_201_CREATED, data={"pk": self.script_version.pk})
 
@@ -292,7 +246,7 @@ class TranslateScriptViewSet(viewsets.ReadOnlyModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         instance = self.get_object(script_version)
-        translated_content = translate_json_content(instance.content, language)
+        translated_content = services.translate_json_content(instance.content, language)
         return Response(translated_content)
 
 
