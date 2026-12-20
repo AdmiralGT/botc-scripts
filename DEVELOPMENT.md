@@ -49,16 +49,7 @@ If you prefer not to use Dev Containers, you can set up the environment manually
 
 The site uses PostgreSQL as the backend database. The minimum PostgreSQL version required is v14. The PostgreSQL database must have the `postgresql-contrib` debian installed. It is recommended that you use [docker compose](./dev/docker-compose.yml) to spin up the [attached Dockerfile](./dev/Dockerfile) as your PostgreSQL database.
 
-In order to test the "Name" and "Author" search fields, you must apply the following migration to your database once it has been deployed.
-
-```python
-from django.contrib.postgres.operations import TrigramExtension
-from django.db import migrations
-
-
-class Migration(migrations.Migration):
-    operations = [TrigramExtension()]
-```
+The "Name" and "Author" search fields use the `pg_trgm` extension, which migration `0053_enable_pg_trgm` creates when you run `migrate`. The database user needs permission to create extensions (the docker compose database's `postgres` superuser does); on Azure Database for PostgreSQL, `pg_trgm` must first be allow-listed in the `azure.extensions` server parameter.
 
 ## Python environment
 
