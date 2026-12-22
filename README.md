@@ -19,7 +19,7 @@ The site exposes a REST API under `/api/` (scripts, script IDs, collections, cha
 
 ## Contributing
 
-Bug reports, feature requests and script claims are welcome via the [issue templates](https://github.com/AdmiralGT/botc-scripts/issues/new/choose). For code changes, fork the repository, follow [DEVELOPMENT.md](./DEVELOPMENT.md), and make sure `uv run ruff check` and `uv run pytest tests/` pass before opening a pull request.
+Bug reports, feature requests and script claims are welcome via the [issue templates](https://github.com/AdmiralGT/botc-scripts/issues/new/choose). For code changes, fork the repository, follow [DEVELOPMENT.md](./DEVELOPMENT.md), and make sure `uv run ruff check` and `uv run pytest tests/` pass before opening a pull request. Please see the [AI disclosure](https://www.botcscripts.com/ai-disclosure) with regards to the use of AI in code changes.
 
 ## Acknowledgements
 

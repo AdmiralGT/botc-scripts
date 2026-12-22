@@ -40,6 +40,11 @@ translate = viewsets.TranslateScriptViewSet.as_view({"get": "retrieve"})
 
 urlpatterns = [
     path("", views.ScriptsListView.as_view(), name="home"),
+    path(
+        "ai-disclosure",
+        TemplateView.as_view(template_name="ai_disclosure.html"),
+        name="ai_disclosure",
+    ),
     path("api/", include(router.urls)),
     path("api/characters", api_views.CharactersAPI.as_view(), name="characters-api"),
     path("api/statistics", api_views.StatisticsAPI.as_view(), name="statistics-api"),
